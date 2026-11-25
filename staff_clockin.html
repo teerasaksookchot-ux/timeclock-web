@@ -40,6 +40,20 @@
   .btn.ghost{background:var(--paper);color:var(--ink2);border:1px solid var(--line)}
   .btn.big{padding:20px;font-size:19px;background:var(--tan);}
   .btn.big:hover{background:var(--tan2)}
+  .segs{display:flex;gap:6px;margin:4px 0 10px}
+  .seg{flex:1;padding:8px;border:1px solid var(--line);border-radius:10px;background:var(--paper);color:var(--ink2);font-family:var(--font);font-size:14px;cursor:pointer}
+  .seg.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+  .stsum{display:grid;grid-template-columns:1fr 1fr;gap:4px 14px;background:var(--paper);border-radius:10px;padding:10px 12px;font-size:13px;margin-bottom:10px}
+  .stsum b{float:right}
+  .sttbl{width:100%;border-collapse:collapse;font-size:12.5px;font-variant-numeric:tabular-nums}
+  .sttbl th{font-size:11px;font-weight:600;color:var(--muted);padding:4px 1px;border-bottom:1px solid var(--line);text-align:center;line-height:1.25}
+  .sttbl td{padding:5px 1px;border-bottom:1px solid var(--line);text-align:center;line-height:1.3}
+  .sttbl td:first-child,.sttbl th:first-child{text-align:left;white-space:nowrap}
+  .sttbl .bad{color:var(--red);font-weight:700}
+  .sttbl .ot{color:var(--green);font-weight:700}
+  .sttbl .dash{color:var(--muted);opacity:.5}
+  .sttbl tr.off td{color:var(--muted);background:var(--paper)}
+  .sttbl tfoot td{font-weight:700;border-bottom:none;border-top:2px solid var(--ink2)}
   .msg{padding:12px 14px;border-radius:10px;font-size:13.5px;margin-top:14px;display:none}
   .msg.ok{background:var(--green-bg);color:var(--green);display:block}
   .msg.err{background:var(--red-bg);color:var(--red);display:block}
@@ -184,7 +198,11 @@
       <div id="lr_list" style="margin-top:14px"></div>
     </div>
     <div class="card" id="h_stats">
-      <h2 style="font-size:15px"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M3 13.125C3 12.504 3.504 12 4.125 12h2.25c.621 0 1.125.504 1.125 1.125v6.75C7.5 20.496 6.996 21 6.375 21h-2.25A1.125 1.125 0 0 1 3 19.875v-6.75ZM9.75 8.625c0-.621.504-1.125 1.125-1.125h2.25c.621 0 1.125.504 1.125 1.125v11.25c0 .621-.504 1.125-1.125 1.125h-2.25a1.125 1.125 0 0 1-1.125-1.125V8.625ZM16.5 4.125c0-.621.504-1.125 1.125-1.125h2.25C20.496 3 21 3.504 21 4.125v15.75c0 .621-.504 1.125-1.125 1.125h-2.25a1.125 1.125 0 0 1-1.125-1.125V4.125Z"/></svg> สถิติการเข้างานเดือนนี้</h2>
+      <h2 style="font-size:15px"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M3 13.125C3 12.504 3.504 12 4.125 12h2.25c.621 0 1.125.504 1.125 1.125v6.75C7.5 20.496 6.996 21 6.375 21h-2.25A1.125 1.125 0 0 1 3 19.875v-6.75ZM9.75 8.625c0-.621.504-1.125 1.125-1.125h2.25c.621 0 1.125.504 1.125 1.125v11.25c0 .621-.504 1.125-1.125 1.125h-2.25a1.125 1.125 0 0 1-1.125-1.125V8.625ZM16.5 4.125c0-.621.504-1.125 1.125-1.125h2.25C20.496 3 21 3.504 21 4.125v15.75c0 .621-.504 1.125-1.125 1.125h-2.25a1.125 1.125 0 0 1-1.125-1.125V4.125Z"/></svg> สถิติการเข้างานของฉัน</h2>
+      <div class="segs">
+        <button type="button" id="st_cur" class="seg on" onclick="loadMyStats(0)">เดือนนี้</button>
+        <button type="button" id="st_prev" class="seg" onclick="loadMyStats(-1)">เดือนที่แล้ว</button>
+      </div>
       <div id="stats_box" class="msg">กำลังโหลด…</div>
     </div>
   </div>
@@ -359,58 +377,96 @@ async function enterHome(){
   document.getElementById('h_branch').textContent = hb ? hb.name : '(ยังไม่ระบุสาขา)';
   show('s-home');
   await refreshTodayStatus();
-  loadMyStats();
+  loadMyStats(0);
   initLeaveForm();
   loadMyLeaveRequests();
 }
 
-// ---------- สถิติการเข้างานเดือนนี้ (ของตัวเอง) ----------
-async function loadMyStats(){
+// ---------- สถิติการเข้างานรายวันของฉัน (เดือนนี้ / เดือนที่แล้ว) ----------
+// ตัวเลขคิดแบบเดียวกับแท็บ "คำนวณเงินเดือน" ฝั่ง HR (index.html):
+// สาย = late_minutes · ออกนอก = ผลรวม personal_leaves.leave_minutes ของวัน (ทุกรอบ)
+// กลับก่อน = นาทีที่ออกงานก่อน 16:00 · OT = ot_hours แถวที่มากสุด เฉพาะ ot_status=YES และไม่มีคำขอไม่ทำ OT ที่อนุมัติ
+let statsOffset = 0;
+async function loadMyStats(offset){
+  if(typeof offset==='number') statsOffset = offset;
+  document.getElementById('st_cur').classList.toggle('on', statsOffset===0);
+  document.getElementById('st_prev').classList.toggle('on', statsOffset===-1);
   const box = document.getElementById('stats_box');
+  box.className='msg'; box.style.display='block'; box.textContent='กำลังโหลด…';
   const today = bkkDate();
-  const start = today.slice(0,8)+'01';
+  let y=+today.slice(0,4), m=+today.slice(5,7)+statsOffset;
+  if(m<1){ m+=12; y--; }
+  const start = y+'-'+String(m).padStart(2,'0')+'-01';
+  const lastDay = new Date(Date.UTC(y,m,0)).getUTCDate();
+  const monthEnd = start.slice(0,8)+String(lastDay).padStart(2,'0');
+  const end = monthEnd < today ? monthEnd : today;
   try{
-    const { data: att, error } = await db.from('attendance_records')
-      .select('work_date,status,late_minutes,ot_records(ot_hours,ot_status,ot_clock_out_time)')
-      .eq('employee_id', me.employee_id).gte('work_date', start).lte('work_date', today);
-    if(error) throw error;
-    const { data: lv } = await db.from('personal_leaves')
-      .select('leave_minutes').eq('employee_id', me.employee_id).gte('leave_date', start).lte('leave_date', today);
-    const { data: se } = await db.from('shop_errands')
-      .select('out_time,return_time').eq('employee_id', me.employee_id).gte('errand_date', start).lte('errand_date', today);
-    const s = computeAttStats(att||[], lv||[]);
-    const shopMin = (se||[]).reduce((n,x)=>n+(x.return_time?Math.max(0,Math.floor((new Date(x.return_time)-new Date(x.out_time))/60000)):0),0);
-    box.className='';
+    const [attR, lvR, wvR] = await Promise.all([
+      db.from('attendance_records')
+        .select('work_date,status,clock_in_time,late_minutes,ot_records(ot_hours,ot_status,ot_clock_out_time)')
+        .eq('employee_id', me.employee_id).gte('work_date', start).lte('work_date', end),
+      db.from('personal_leaves')
+        .select('leave_date,leave_minutes').eq('employee_id', me.employee_id).gte('leave_date', start).lte('leave_date', end),
+      db.from('ot_waiver_requests')
+        .select('request_date').eq('employee_id', me.employee_id).eq('status','approved').gte('request_date', start).lte('request_date', end)
+    ]);
+    if(attR.error) throw attR.error;
+    if(lvR.error) throw lvR.error;
+    const attBy={}; (attR.data||[]).forEach(a=>{ attBy[a.work_date]=a; });
+    const outBy={}; (lvR.data||[]).forEach(l=>{ outBy[l.leave_date]=(outBy[l.leave_date]||0)+(Number(l.leave_minutes)||0); });
+    const waived=new Set((wvR.data||[]).map(w=>w.request_date));
+    const hm = iso => new Date(iso).toLocaleTimeString('th-TH',{hour:'2-digit',minute:'2-digit',timeZone:'Asia/Bangkok'});
+    const num = (v,cls) => v>0 ? `<span class="${cls}">${v}</span>` : '<span class="dash">-</span>';
+    const T={work:0, off:0, absent:0, leave:0, late:0, out:0, early:0, ot:0};
+    let rows='';
+    for(let d=1; d<=+end.slice(8,10); d++){
+      const iso=start.slice(0,8)+String(d).padStart(2,'0');
+      const wd=['อา','จ','อ','พ','พฤ','ศ','ส'][new Date(iso+'T00:00:00Z').getUTCDay()];
+      const dayCell=`<td><b>${d}</b> <span style="color:var(--muted);font-size:11px">${wd}</span></td>`;
+      const a=attBy[iso];
+      const worked = a && a.clock_in_time && a.status!=='absent' && a.status!=='leave';
+      if(!worked){
+        let label='หยุด', color='';
+        if(a && a.status==='absent'){ label='ขาดงาน'; color='color:var(--red);font-weight:700'; T.absent++; }
+        else if(a && a.status==='leave'){ label='ลา'; color='color:var(--amber);font-weight:700'; T.leave++; }
+        else if(iso===today){ label='ยังไม่เข้างาน'; }
+        else T.off++;
+        rows+=`<tr class="off">${dayCell}<td colspan="5" style="${color}">${label}</td></tr>`;
+        continue;
+      }
+      T.work++;
+      const ot=(Array.isArray(a.ot_records)?a.ot_records:[a.ot_records]).filter(Boolean)
+        .sort((x,z)=>(Number(z.ot_hours)||0)-(Number(x.ot_hours)||0)||String(z.ot_clock_out_time||'').localeCompare(String(x.ot_clock_out_time||'')))[0];
+      const outIso = ot && ot.ot_clock_out_time;
+      const late = Number(a.late_minutes)||0;
+      const out = outBy[iso]||0;
+      let early = 0;
+      if(outIso){ const four=new Date(iso+'T16:00:00+07:00'), o=new Date(outIso); if(o<four) early=Math.floor((four-o)/60000); }
+      const otH = (ot && ot.ot_status==='YES' && !waived.has(iso)) ? (Number(ot.ot_hours)||0) : 0;
+      T.late+=late; T.out+=out; T.early+=early; T.ot+=otH;
+      rows+=`<tr>${dayCell}<td>${hm(a.clock_in_time)}<br>${outIso?hm(outIso):'<span class="dash">-</span>'}</td>`+
+        `<td>${num(late,'bad')}</td><td>${num(out,'bad')}</td><td>${num(early,'bad')}</td><td>${num(otH,'ot')}</td></tr>`;
+    }
+    T.ot=Math.round(T.ot*10)/10;
+    const sumItem=(k,v)=>`<div>${k} <b>${v}</b></div>`;
+    box.className=''; box.style.display='';
     box.innerHTML =
-      `<div style="font-size:12px;color:var(--muted);margin-bottom:6px">1 ${thMonth(today)} – วันนี้</div>`+
-      statRow('วันทำงาน', s.workDays+' วัน')+
-      statRow('มาสาย', s.lateDays+' วัน (รวม '+s.lateMin+' นาที)')+
-      statRow('ขาดงาน', s.absentDays+' วัน')+
-      statRow('ลา', s.leaveDays+' วัน')+
-      statRow('ชั่วโมง OT รวม', s.otHours+' ชม.')+
-      statRow('ธุระส่วนตัว (หักเวลา)', (lv||[]).length+' ครั้ง · '+s.leaveMin+' นาที')+
-      statRow('ธุระของร้าน (ไม่หัก)', (se||[]).length+' ครั้ง · '+shopMin+' นาที');
+      `<div style="font-size:12px;color:var(--muted);margin-bottom:6px">1 – ${+end.slice(8,10)} ${thMonth(start)}${end===today?' (ถึงวันนี้)':''}</div>`+
+      `<div class="stsum">`+
+        sumItem('มาทำงาน', T.work+' วัน')+sumItem('หยุด', T.off+' วัน')+
+        (T.absent?sumItem('ขาดงาน', T.absent+' วัน'):'')+(T.leave?sumItem('ลา', T.leave+' วัน'):'')+
+        sumItem('สาย', T.late+' นาที')+sumItem('ออกนอก', T.out+' นาที')+
+        sumItem('กลับก่อน', T.early+' นาที')+sumItem('OT', T.ot+' ชม.')+
+      `</div>`+
+      `<table class="sttbl"><thead><tr><th>วันที่</th><th>เข้า<br>ออก</th><th>สาย<br>(นาที)</th><th>ออกนอก<br>(นาที)</th><th>กลับก่อน<br>(นาที)</th><th>OT<br>(ชม.)</th></tr></thead>`+
+      `<tbody>${rows}</tbody>`+
+      `<tfoot><tr><td>รวม</td><td></td><td>${T.late}</td><td>${T.out}</td><td>${T.early}</td><td>${T.ot}</td></tr></tfoot></table>`+
+      `<div style="font-size:11.5px;color:var(--muted);margin-top:8px">สาย = เข้างานหลัง 07:00 · ออกนอก = ธุระส่วนตัวรวมทุกรอบ · กลับก่อน = ออกงานก่อน 16:00 · ถ้าตัวเลขไม่ตรง กรุณาติดต่อ HR</div>`;
   }catch(e){
-    box.className='msg err'; box.textContent='โหลดสถิติไม่ได้: '+(e.message||e);
+    box.className='msg err'; box.style.display=''; box.textContent='โหลดสถิติไม่ได้: '+(e.message||e);
   }
 }
-function statRow(k,v){ return `<div style="display:flex;justify-content:space-between;padding:4px 0;border-bottom:1px solid var(--line)"><span>${k}</span><b>${v}</b></div>`; }
 function thMonth(iso){ const m=+iso.slice(5,7); return ['ม.ค.','ก.พ.','มี.ค.','เม.ย.','พ.ค.','มิ.ย.','ก.ค.','ส.ค.','ก.ย.','ต.ค.','พ.ย.','ธ.ค.'][m-1]+' '+(+iso.slice(0,4)+543); }
-// รวมสถิติจากบันทึกเข้างาน + ลากิจ (ใช้ทั้งฝั่งพนักงานและ HR)
-function computeAttStats(att, leaves){
-  let workDays=0, lateDays=0, lateMin=0, absentDays=0, leaveDays=0, otHours=0;
-  att.forEach(a=>{
-    if(a.status==='absent'){ absentDays++; return; }
-    if(a.status==='leave'){ leaveDays++; return; }
-    workDays++;
-    if((a.late_minutes||0)>0){ lateDays++; lateMin+=a.late_minutes; }
-    const ot=(Array.isArray(a.ot_records)?a.ot_records:[a.ot_records]).filter(Boolean)
-      .sort((x,y)=>(Number(y.ot_hours)||0)-(Number(x.ot_hours)||0))[0];
-    if(ot && ot.ot_status==='YES') otHours+=Number(ot.ot_hours)||0;
-  });
-  const leaveMin=(leaves||[]).reduce((n,l)=>n+(Number(l.leave_minutes)||0),0);
-  return { workDays, lateDays, lateMin, absentDays, leaveDays, otHours:Math.round(otHours*10)/10, leaveMin };
-}
 async function loadBranches(){
   const { data } = await db.from('branches')
     .select('branch_id,name,latitude,longitude,geofence_radius')
