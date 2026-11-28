@@ -87,6 +87,18 @@
   #dash_by_branch,#dash_by_province,#at_list,#wv_list,#pc_list,#pr_table,#b_list_inactive,#st_detail{
     overflow-x:auto;-webkit-overflow-scrolling:touch;
   }
+  /* หน้าคำนวณเงินเดือน: ตรึงหัวตาราง + คอลัมน์รหัส/ชื่อ ไว้ตอนเลื่อน (HR ขอ 28 พ.ย. 2569) */
+  #sc_table{max-height:calc(100vh - 150px);overflow:auto;-webkit-overflow-scrolling:touch;border:1px solid var(--line);border-radius:10px}
+  #sc_table table{border-collapse:separate;border-spacing:0;margin-top:0}
+  #sc_table th{position:sticky;top:0;z-index:2;background:var(--card);box-shadow:inset 0 -2px 0 var(--line)}
+  #sc_table td:nth-child(-n+2){position:sticky;z-index:1;background:var(--card)}
+  #sc_table th:nth-child(-n+2){z-index:3}
+  #sc_table th:first-child,#sc_table td:first-child{left:0}
+  #sc_table th:nth-child(2),#sc_table td:nth-child(2){left:var(--c1w,100px);font-weight:600}
+  #sc_table td:nth-child(2){box-shadow:2px 0 0 var(--line)}
+  #sc_table th:nth-child(2){box-shadow:inset 0 -2px 0 var(--line),2px 0 0 var(--line)}
+  #sc_table tr:hover td{background:#FBF7F1}
+  @media (max-width:640px){ #sc_table td:nth-child(2){max-width:120px;overflow:hidden;text-overflow:ellipsis} }
   @media (max-width:640px){
     .wrap{padding:14px}
     .grid2{grid-template-columns:1fr}
@@ -402,7 +414,7 @@
           </span>
         </h2>
         <div class="kpis" id="sc_kpis" style="margin-bottom:14px"></div>
-        <div id="sc_table" style="overflow-x:auto"></div>
+        <div id="sc_table"></div>
         <div id="sc_msg" class="msg"></div>
       </div>
       <div class="card">
@@ -1742,7 +1754,14 @@ function renderSalary(){
       +`<td id="sc_inc_${i}">${fmtB(r.totalInc)}</td><td id="sc_ded_${i}">${fmtB(r.totalDed)}</td><td id="sc_net_${i}"><b>${fmtB(r.net)}</b></td></tr>`;
   });
   box_set('sc_table', h+'</table>');
+  salFreezeCols();
 }
+// วัดความกว้างคอลัมน์ "รหัส" เพื่อให้คอลัมน์ "ชื่อ" ตรึงต่อท้ายพอดี
+function salFreezeCols(){
+  const box=document.getElementById('sc_table'), th=box && box.querySelector('th');
+  if(th && th.offsetWidth) box.style.setProperty('--c1w', th.offsetWidth+'px');
+}
+window.addEventListener('resize', salFreezeCols);
 function box_set(id,html){ document.getElementById(id).innerHTML=html; }
 function thMonthLabel(ym){ const [y,m]=ym.split('-').map(Number); return ['มกราคม','กุมภาพันธ์','มีนาคม','เมษายน','พฤษภาคม','มิถุนายน','กรกฎาคม','สิงหาคม','กันยายน','ตุลาคม','พฤศจิกายน','ธันวาคม'][m-1]+' '+(y+543); }
 
