@@ -419,7 +419,7 @@
         <div id="sc_msg" class="msg"></div>
       </div>
       <div class="card">
-        <h2>เบี้ยเลี้ยง (นับสต็อกต่างจังหวัด)</h2>
+        <h2>เบี้ยเลี้ยง (นับสต็อกต่างจังหวัด) <span id="al_month" style="color:var(--accent,#1d4ed8)"></span></h2>
         <p style="font-size:13px;color:var(--muted);margin-bottom:6px">บันทึกรายวัน พร้อมหมายเหตุไว้ติดตาม · ยอดรวมเข้าช่อง "เบี้ยเลี้ยง" ของงวดเดือนนั้นอัตโนมัติ</p>
         <div class="grid2">
           <div><label>พนักงาน</label><select id="al_emp"></select></div>
@@ -1754,16 +1754,17 @@ function renderSalary(){
   document.getElementById('sc_closebtn').style.display = ro?'none':'';
   document.getElementById('sc_reopenbtn').style.display = (ro && currentRole==='owner')?'':'none';
   const sum = k => rows.reduce((s,r)=>s+(Number(r[k])||0),0);
+  const mCur = thMonthShort(sal.ym), mPrev = thMonthShort(sal.R.prevStart.slice(0,7));   // ชื่อเดือนจริงแทนคำว่า "เดือนนี้/เดือนก่อน"
   document.getElementById('sc_kpis').innerHTML =
     `<div class="kpi"><div class="n">${rows.length}</div><div class="l">คน</div></div>`+
     `<div class="kpi"><div class="n" id="sc_k_net">${fmtB(sum('net'))}</div><div class="l">รายได้รวมทั้งหมด (บาท)</div></div>`+
-    `<div class="kpi"><div class="n">${Math.round(sum('otHours')*10)/10}</div><div class="l">ชม. OT เดือนนี้ รวม</div></div>`+
-    `<div class="kpi"><div class="n">${fmtB(sum('otPay')-sum('otFinal'))}</div><div class="l">OT เดือนนี้ (จ่ายงวดหน้า)</div></div>`;
+    `<div class="kpi"><div class="n">${Math.round(sum('otHours')*10)/10}</div><div class="l">ชม. OT ${mCur} รวม</div></div>`+
+    `<div class="kpi"><div class="n">${fmtB(sum('otPay')-sum('otFinal'))}</div><div class="l">ค่า OT ${mCur} (จ่ายงวดหน้า)</div></div>`;
   const gray='background:var(--paper);color:var(--ink2)';
   const inp = (i,k,v) => `<input type="number" step="0.01" style="width:90px;padding:6px 8px" value="${v?esc(v):''}" ${ro?'disabled':''} oninput="salEdit(${i},'${k}',this.value)">`;
   let h='<table><tr><th>รหัส</th><th>ชื่อ</th><th>วันทำงาน</th><th>หยุดเกิน</th><th>รวมรายวัน</th>'
     +'<th>สาย</th><th>ออกนอกเวลา</th><th>กลับก่อน</th><th>ลืมกดเข้า (ครั้ง)</th><th>ประกันสังคม</th><th>ประกันงาน</th>'
-    +'<th>OT เดือนก่อน</th><th>ชม. OT เดือนนี้</th><th>ค่า OT เดือนนี้</th><th>ค่าตำแหน่ง</th><th>เบี้ยเลี้ยง</th>'
+    +`<th>OT ${mPrev}<br><span style="font-weight:400;font-size:11px">(จ่ายงวดนี้)</span></th><th>ชม. OT ${mCur}</th><th>ค่า OT ${mCur}</th><th>ค่าตำแหน่ง</th><th>เบี้ยเลี้ยง</th>`
     + SAL_MANUAL.map(([,t])=>`<th>${t}</th>`).join('')
     +'<th>หมายเหตุ</th><th>รวมรับ</th><th>รวมหัก</th><th>รายได้รวม</th></tr>';
   rows.forEach((r,i)=>{
@@ -1791,6 +1792,7 @@ function salFreezeCols(){
   if(th && th.offsetWidth) box.style.setProperty('--c1w', th.offsetWidth+'px');
 }
 window.addEventListener('resize', salFreezeCols);
+function thMonthShort(ym){ const [y,m]=ym.split('-').map(Number); return ['ม.ค.','ก.พ.','มี.ค.','เม.ย.','พ.ค.','มิ.ย.','ก.ค.','ส.ค.','ก.ย.','ต.ค.','พ.ย.','ธ.ค.'][m-1]+' '+String(y+543).slice(2); }
 function box_set(id,html){ document.getElementById(id).innerHTML=html; }
 function thMonthLabel(ym){ const [y,m]=ym.split('-').map(Number); return ['มกราคม','กุมภาพันธ์','มีนาคม','เมษายน','พฤษภาคม','มิถุนายน','กรกฎาคม','สิงหาคม','กันยายน','ตุลาคม','พฤศจิกายน','ธันวาคม'][m-1]+' '+(y+543); }
 
@@ -1871,6 +1873,7 @@ function salAllowEmps(emps){
   if(!d.value || d.value<sal.R.start || d.value>sal.R.end) d.value = (bkkToday()<=sal.R.end && bkkToday()>=sal.R.start) ? bkkToday() : sal.R.start;
 }
 function renderAllowances(){
+  document.getElementById('al_month').textContent = '— งวด '+thMonthLabel(sal.ym);
   const box=document.getElementById('al_list'), list=sal.allow;
   const nameOf = id => { const r=sal.rows.find(x=>x.emp.employee_id===id); return r ? r.emp.employee_code+' · '+((r.emp.nickname?r.emp.nickname+'-':'')+r.emp.first_name) : id; };
   if(!list.length){ box.innerHTML='<div class="empty">'+thMonthLabel(sal.ym)+': ยังไม่มีเบี้ยเลี้ยง</div>'; return; }
