@@ -252,6 +252,7 @@
           <div><label>เวลาเข้างาน</label><input id="bd_time" type="time"></div>
         </div>
         <label>เวลาออกงาน (OT) — เว้นว่างได้ถ้าไม่มี</label><input id="bd_ottime" type="time">
+        <label style="display:flex;gap:8px;align-items:center;font-weight:500;margin-top:6px"><input id="bd_otext" type="checkbox" style="width:auto"> อนุมัติ OT เกิน 19:00 (นับถึง 20:00 · สูงสุด 3.5 ชม.)</label>
         <label style="margin-top:12px;font-weight:600">ออกไปทำธุระ — เว้นว่างได้ถ้าไม่มี</label>
         <div class="grid2">
           <div><label>เวลาออก</label><input id="bd_leaveout" type="time"></div>
@@ -499,7 +500,7 @@
         <option value="leave">ลา (อนุมัติแล้ว)</option>
       </select>
       <div id="ae_timewrap"><label>เวลาเข้างาน</label><input id="ae_time" type="time"><div style="font-size:11.5px;color:var(--muted);margin-top:4px">ระบบคิดสายอัตโนมัติจากเวลานี้ (เริ่มนับ 07:00)</div></div>
-      <div id="ae_otwrap"><label>เวลาออกงาน (OT)</label><input id="ae_ottime" type="time"><div style="font-size:11.5px;color:var(--muted);margin-top:4px">เว้นว่างไว้ถ้ายังไม่ออกงาน · ระบบคิดชั่วโมง OT อัตโนมัติจากเวลานี้</div></div>
+      <div id="ae_otwrap"><label>เวลาออกงาน (OT)</label><input id="ae_ottime" type="time"><div style="font-size:11.5px;color:var(--muted);margin-top:4px">เว้นว่างไว้ถ้ายังไม่ออกงาน · ระบบคิดชั่วโมง OT อัตโนมัติจากเวลานี้ (ปกติสูงสุด 2.5 ชม. = ถึง 19:00)</div><label style="display:flex;gap:8px;align-items:center;font-weight:500;margin-top:6px"><input id="ae_otext" type="checkbox" style="width:auto"> อนุมัติ OT เกิน 19:00 (นับถึง 20:00 · สูงสุด 3.5 ชม.)</label></div>
       <div id="ae_leavewrap" style="display:none;border-top:1px solid var(--line);margin-top:12px;padding-top:10px">
         <label style="font-weight:600">ออกไปทำธุระส่วนตัว (หักเวลา) — ได้หลายรอบ</label>
         <div id="ae_leaverows"></div>
@@ -965,6 +966,14 @@ async function resolveRelatedPendingCases(employeeId, attendanceId, day){
     .in('id', ids);
 }
 
+// OT เกิน 19:00 (DL-110): ระบบอัตโนมัติให้สูงสุด 2.5 ชม. · HR ติ๊ก "อนุมัติ" ได้ถึง 3.5 ชม. (20:00) เป็นรายวัน
+const OT_BASE_CAP = 2.5, OT_EXT_CAP = 3.5;
+function otApplyExtended(baseHours, day, otTimeISO, approved){
+  const base = Number(baseHours)||0;
+  if(!approved || base < OT_BASE_CAP) return base;               // ยังไม่ถึง 19:00 → ใช้ค่าปกติ
+  const mins = Math.floor((new Date(otTimeISO) - new Date(day+'T16:30:00+07:00'))/60000);
+  return Math.min(OT_EXT_CAP, Math.floor(mins/30)*0.5);           // ขั้นละ 0.5 ปัดลง เหมือนกฎเดิม
+}
 function openAttEdit(id){
   const r=attendanceData.find(x=>x.id===id); if(!r) return;
   attEditId=id;
@@ -976,6 +985,7 @@ function openAttEdit(id){
   const otRec = Array.isArray(r.ot_records) ? r.ot_records[0] : r.ot_records;
   const otHHMM = otRec && otRec.ot_clock_out_time ? new Date(otRec.ot_clock_out_time).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit',hour12:false,timeZone:'Asia/Bangkok'}) : '';
   document.getElementById('ae_ottime').value = otHHMM;
+  document.getElementById('ae_otext').checked = !!(otRec && Number(otRec.ot_hours) > OT_BASE_CAP);   // เคยอนุมัติเกินไว้ → ติ๊กค้างไว้ กันแก้เรื่องอื่นแล้ว OT ถูกตัดกลับเหลือ 2.5
   // ออกไปทำธุระ — เติมค่าถ้ามีบันทึกอยู่แล้ว ไม่งั้นเว้นว่างไว้ให้ HR เพิ่มใหม่ได้
   const toHM = iso => iso ? new Date(iso).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit',hour12:false,timeZone:'Asia/Bangkok'}) : '';
   document.getElementById('ae_leaverows').innerHTML='';
@@ -1036,10 +1046,13 @@ async function saveAttEdit(){
   // จัดการเวลาออกงาน (OT)
   const otHHMM = (status==='absent'||status==='leave') ? '' : document.getElementById('ae_ottime').value;
   const existingOt = Array.isArray(r.ot_records) ? r.ot_records[0] : r.ot_records;
+  let otExt = false;
   if(otHHMM){
     const otTime = bkkTimestamp(day, otHHMM);
-    const { data: otHours, error: hoursErr } = await db.rpc('fn_calc_ot_hours', { p_work_date: day, p_clock_out: otTime });
+    const { data: baseHours, error: hoursErr } = await db.rpc('fn_calc_ot_hours', { p_work_date: day, p_clock_out: otTime });
     if(hoursErr){ showMsg('ae_msg',false,'คำนวณชั่วโมง OT ไม่สำเร็จ: '+hoursErr.message); return; }
+    otExt = document.getElementById('ae_otext').checked;
+    const otHours = otApplyExtended(baseHours, day, otTime, otExt);
     const otPayload = { ot_clock_out_time: otTime, ot_hours: otHours||0, ot_status: (otHours>0?'YES':'NO'), face_verified:true, status:'complete' };
     const { error: otErr } = existingOt
       ? await db.from('ot_records').update(otPayload).eq('id', existingOt.id)
@@ -1090,7 +1103,7 @@ async function saveAttEdit(){
   }
 
   await db.from('audit_logs').insert({ actor_id:currentEmpId, action:'hr_edit_attendance', target_ref:attEditId,
-    detail:{ work_date:day, from:{status:r.status,late:r.late_minutes}, to:payload, ot_time:otHHMM||null, note:editNote||null, leave:leaveEdit.length?leaveEdit:null } });
+    detail:{ work_date:day, from:{status:r.status,late:r.late_minutes}, to:payload, ot_time:otHHMM||null, ot_extended:otExt||null, note:editNote||null, leave:leaveEdit.length?leaveEdit:null } });
   await resolveRelatedPendingCases(r.employee_id, attEditId, day);
   closeAttEdit(); await loadAttendance();
 }
@@ -1116,8 +1129,9 @@ async function addBackdated(){
   }
   if(otHHMM){
     const otTime=bkkTimestamp(day,otHHMM);
-    const { data: otHours, error: hoursErr } = await db.rpc('fn_calc_ot_hours', { p_work_date: day, p_clock_out: otTime });
+    const { data: baseHours, error: hoursErr } = await db.rpc('fn_calc_ot_hours', { p_work_date: day, p_clock_out: otTime });
     if(hoursErr){ showMsg('bd_msg',false,'คำนวณชั่วโมง OT ไม่สำเร็จ: '+hoursErr.message); return; }
+    const otHours = otApplyExtended(baseHours, day, otTime, document.getElementById('bd_otext').checked);
     const { error: otErr } = await db.from('ot_records').insert({
       attendance_id:newAtt.id, ot_clock_out_time:otTime, ot_hours:otHours||0,
       ot_status:(otHours>0?'YES':'NO'), face_verified:true, status:'complete' });
@@ -1137,7 +1151,7 @@ async function addBackdated(){
     if(lvErr){ showMsg('bd_msg',false,'บันทึกออกไปทำธุระไม่สำเร็จ: '+lvErr.message); return; }
   }
   await db.from('audit_logs').insert({ actor_id:currentEmpId, action:'hr_backdate_attendance', target_ref:empId,
-    detail:{ work_date:day, time:hhmm, ot_time:otHHMM||null, leave_out:leaveOutHM||null, leave_return:leaveRetHM||null, note:bdNote } });
+    detail:{ work_date:day, time:hhmm, ot_time:otHHMM||null, ot_extended:(otHHMM && document.getElementById('bd_otext').checked)||null, leave_out:leaveOutHM||null, leave_return:leaveRetHM||null, note:bdNote } });
   await resolveRelatedPendingCases(empId, newAtt.id, day);
   showMsg('bd_msg',true,'เพิ่มบันทึกย้อนหลังแล้ว');
   document.getElementById('bd_time').value='';
@@ -1145,6 +1159,7 @@ async function addBackdated(){
   document.getElementById('bd_leavereturn').value='';
   document.getElementById('bd_leavepurpose').value='';
   document.getElementById('bd_ottime').value='';
+  document.getElementById('bd_otext').checked=false;
   document.getElementById('bd_note').value='';
   await loadAttendance();
 }
@@ -1636,10 +1651,11 @@ function salCompute(auto, line, prof){
     sso: (P.sso && auto.workDays>0) ? SAL.SSO : 0, deposit: auto.workDays>0 ? (Number(P.deposit_monthly ?? 500)||0) : 0,
     position: Number(P.position_allowance)||0, allowance: auto.allowance,
   };
+  c.otFinal = auto.finalMonth ? c.otPay : 0;     // งวดสุดท้ายของคนลาออก: OT เดือนนี้จ่ายเลย ไม่รองวดหน้า
   SAL_MANUAL.forEach(([k])=> c[k] = Number(L[k])||0);
   c.totalDed = r2(c.lateMin + c.outMin + c.earlyMin + c.forgotDed + c.sso + c.deposit
              + SAL_MANUAL.filter(x=>x[2]==='ded').reduce((s,[k])=>s+c[k],0));
-  c.totalInc = r2(c.otPrev + c.position + c.allowance
+  c.totalInc = r2(c.otPrev + c.otFinal + c.position + c.allowance
              + SAL_MANUAL.filter(x=>x[2]==='inc').reduce((s,[k])=>s+c[k],0));
   c.net = r2(c.daily + c.totalInc - c.totalDed);
   return c;
@@ -1663,7 +1679,8 @@ async function loadSalary(){
       prFetchAll(()=> db.from('payroll_lines').select('*').eq('period_month', R.start)),
       prFetchAll(()=> db.from('payroll_profiles').select('*')),
       db.from('payroll_periods').select('*').eq('period_month', R.start).maybeSingle(),
-      prFetchAll(()=> db.from('employees').select('employee_id,employee_code,first_name,last_name,nickname,role,status,home_branch_id').eq('role','staff').order('employee_code')),
+      // select('*') เพื่อให้ได้ deactivated_at ถ้ามีคอลัมน์แล้ว (ถ้ายังไม่ได้รัน SQL ก็ไม่ error)
+      prFetchAll(()=> db.from('employees').select('*').eq('role','staff').order('employee_code')),
     ]);
     if(periodRes.error) throw periodRes.error;
     const period = periodRes.data;
@@ -1695,9 +1712,18 @@ async function loadSalary(){
     allow.forEach(x=>{ const g=get(x.employee_id); g.allowance += Number(x.amount)||0; g.hasData=true; });
     Object.values(A).forEach(g=>{ g.otPrevPay = r2(g.otPrevHours*SAL.OT_RATE); g.otHours=r2(g.otHours); });
 
+    // คนลาออก (DL-109): เดือนที่ปิดบัญชี = งวดสุดท้าย → จ่าย OT เดือนนั้นในงวดนี้เลย · เดือนหลังจากนั้นไม่แสดง
+    const bkkYm = ts => new Date(ts).toLocaleDateString('en-CA',{timeZone:'Asia/Bangkok'}).slice(0,7);
+    const lastYm = e => (e.status==='inactive' && e.deactivated_at) ? bkkYm(e.deactivated_at) : null;
     const rows = emps
-      .filter(e => e.status==='active' || (A[e.employee_id] && A[e.employee_id].hasData) || lineBy[e.employee_id])
-      .map(e => ({ emp:e, auto:A[e.employee_id]||blank(), line:{...(lineBy[e.employee_id]||{})}, prof:profBy[e.employee_id]||null }));
+      .filter(e => {
+        if(e.status==='active') return true;
+        const d = lastYm(e);
+        if(d && ym > d) return false;
+        return (A[e.employee_id] && A[e.employee_id].hasData) || lineBy[e.employee_id];
+      })
+      .map(e => ({ emp:e, auto:{ ...(A[e.employee_id]||blank()), finalMonth: lastYm(e)===ym },
+                   line:{...(lineBy[e.employee_id]||{})}, prof:profBy[e.employee_id]||null }));
 
     sal = { ym, R, closed: period && period.status==='closed', period, rows, allow, profBy, dirty:new Set() };
     salAllowEmps(emps);
@@ -1718,7 +1744,7 @@ function salRows(){
   if(sal.closed && sal.period && Array.isArray(sal.period.snapshot)) return sal.period.snapshot;
   return sal.rows.map(r=>({ employee_id:r.emp.employee_id, code:r.emp.employee_code,
     name:(r.emp.nickname?r.emp.nickname+'-':'')+r.emp.first_name, first:r.emp.first_name, last:r.emp.last_name||'',
-    ...salCompute(r.auto, r.line, r.prof), note:r.line.note||'' }));
+    resigned: r.emp.status==='inactive', ...salCompute(r.auto, r.line, r.prof), note:r.line.note||'' }));
 }
 
 function renderSalary(){
@@ -1731,12 +1757,13 @@ function renderSalary(){
   document.getElementById('sc_kpis').innerHTML =
     `<div class="kpi"><div class="n">${rows.length}</div><div class="l">คน</div></div>`+
     `<div class="kpi"><div class="n" id="sc_k_net">${fmtB(sum('net'))}</div><div class="l">รายได้รวมทั้งหมด (บาท)</div></div>`+
-    `<div class="kpi"><div class="n">${fmtB(sum('otPay'))}</div><div class="l">OT เดือนนี้ (จ่ายงวดหน้า)</div></div>`;
+    `<div class="kpi"><div class="n">${Math.round(sum('otHours')*10)/10}</div><div class="l">ชม. OT เดือนนี้ รวม</div></div>`+
+    `<div class="kpi"><div class="n">${fmtB(sum('otPay')-sum('otFinal'))}</div><div class="l">OT เดือนนี้ (จ่ายงวดหน้า)</div></div>`;
   const gray='background:var(--paper);color:var(--ink2)';
   const inp = (i,k,v) => `<input type="number" step="0.01" style="width:90px;padding:6px 8px" value="${v?esc(v):''}" ${ro?'disabled':''} oninput="salEdit(${i},'${k}',this.value)">`;
   let h='<table><tr><th>รหัส</th><th>ชื่อ</th><th>วันทำงาน</th><th>หยุดเกิน</th><th>รวมรายวัน</th>'
     +'<th>สาย</th><th>ออกนอกเวลา</th><th>กลับก่อน</th><th>ลืมกดเข้า (ครั้ง)</th><th>ประกันสังคม</th><th>ประกันงาน</th>'
-    +'<th>OT เดือนก่อน</th><th>ค่าตำแหน่ง</th><th>เบี้ยเลี้ยง</th>'
+    +'<th>OT เดือนก่อน</th><th>ชม. OT เดือนนี้</th><th>ค่า OT เดือนนี้</th><th>ค่าตำแหน่ง</th><th>เบี้ยเลี้ยง</th>'
     + SAL_MANUAL.map(([,t])=>`<th>${t}</th>`).join('')
     +'<th>หมายเหตุ</th><th>รวมรับ</th><th>รวมหัก</th><th>รายได้รวม</th></tr>';
   rows.forEach((r,i)=>{
@@ -1744,11 +1771,13 @@ function renderSalary(){
       : `<input type="number" step="0.01" style="width:90px;padding:6px 8px" placeholder="${r.otPrev}" value="${sal.rows[i].line.ot_prev_override??''}" title="ว่าง = ใช้ค่าจากระบบ" oninput="salEdit(${i},'ot_prev_override',this.value)">`;
     const fgCell = ro ? r.forgot
       : `<input type="number" min="0" step="1" style="width:70px;padding:6px 8px" placeholder="${sal.rows[i].auto.forgotAuto}" value="${sal.rows[i].line.forgot_override??''}" title="ว่าง = ใช้จำนวนที่ระบบนับ" oninput="salEdit(${i},'forgot_override',this.value)">`;
-    h+=`<tr><td>${esc(r.code)}</td><td>${esc(r.name)}</td>`
+    const resignTag = r.resigned ? ' <span style="font-size:11px;color:var(--bad,#b42318);white-space:nowrap">(ลาออก)</span>' : '';
+    const otNowNote = r.otFinal ? '<div style="font-size:11px;color:var(--bad,#b42318)">จ่ายงวดนี้ (ลาออก)</div>' : '<div style="font-size:11px">จ่ายงวดหน้า</div>';
+    h+=`<tr><td>${esc(r.code)}</td><td>${esc(r.name)}${resignTag}</td>`
       +`<td style="${gray}">${r.workDays}</td><td style="${gray}">${r.offDays} <span style="font-size:11px">(-${fmtB(r.offDed)})</span></td><td style="${gray}">${fmtB(r.daily)}</td>`
       +`<td style="${gray}">${r.lateMin}</td><td style="${gray}">${r.outMin}</td><td style="${gray}">${r.earlyMin}</td><td>${fgCell}</td>`
       +`<td style="${gray}">${r.sso}</td><td style="${gray}">${r.deposit}</td>`
-      +`<td>${otCell}</td><td style="${gray}">${fmtB(r.position)}</td><td style="${gray}">${fmtB(r.allowance)}</td>`
+      +`<td>${otCell}</td><td style="${gray}">${r.otHours||0}</td><td style="${gray}">${fmtB(r.otPay)}${otNowNote}</td><td style="${gray}">${fmtB(r.position)}</td><td style="${gray}">${fmtB(r.allowance)}</td>`
       + SAL_MANUAL.map(([k])=>`<td>${ro?fmtB(r[k]):inp(i,k,sal.rows[i].line[k])}</td>`).join('')
       +`<td>${ro?esc(r.note):`<input style="width:140px;padding:6px 8px" maxlength="200" value="${esc(sal.rows[i].line.note||'')}" oninput="salEdit(${i},'note',this.value)">`}</td>`
       +`<td id="sc_inc_${i}">${fmtB(r.totalInc)}</td><td id="sc_ded_${i}">${fmtB(r.totalDed)}</td><td id="sc_net_${i}"><b>${fmtB(r.net)}</b></td></tr>`;
@@ -1819,10 +1848,10 @@ function downloadSalary(){
   const rows=salRows();
   const H=['งวด','รหัสพนักงาน','ชื่อเล่น-ชื่อจริง','ชื่อ','นามสกุล','เงินเดือน','ชม.OT เดือนนี้','OT เดือนนี้ (จ่ายงวดหน้า)','วันทำงาน','เบี้ยขยัน','หยุดเกิน','หักหยุดเกิน','รวมรายวัน',
     'สาย','หักสาย','ออกนอกเวลา','กลับก่อน','ลืมกดเข้างาน (ครั้ง)','หักลืมกดเข้างาน','หักประกันสังคม','หักประกันงาน','หักเบิกเงิน 10/20','หักของหาย','ลงเครดิต','ผิดกฎระเบียบ','รวมหัก',
-    'OT (เดือนก่อน)','คอมพิเศษ','เบี้ยเลี้ยง','ค่าน้ำมัน','เป้าแตก','ค่าตำแหน่ง','รายได้พิเศษ','คืนของหาย','คืนเงินประกัน','รวมรับ','รายได้รวม','หมายเหตุ'];
-  const line = r => [thMonthLabel(sal.ym), r.code, r.name, r.first, r.last, r.salary, r.otHours, r.otPay, r.workDays, r.diligence, r.offDays, r.offDed, r.daily,
+    'OT (เดือนก่อน)','OT เดือนนี้ (งวดสุดท้าย-ลาออก)','คอมพิเศษ','เบี้ยเลี้ยง','ค่าน้ำมัน','เป้าแตก','ค่าตำแหน่ง','รายได้พิเศษ','คืนของหาย','คืนเงินประกัน','รวมรับ','รายได้รวม','หมายเหตุ'];
+  const line = r => [thMonthLabel(sal.ym), r.code, r.name, r.first, r.last, r.salary, r.otHours, r2(r.otPay-(r.otFinal||0)), r.workDays, r.diligence, r.offDays, r.offDed, r.daily,
     r.lateMin, r.lateMin, r.outMin, r.earlyMin, r.forgot, r.forgotDed, r.sso, r.deposit, r.advance, r.lost_item, r.credit, r.rule_fine, r.totalDed,
-    r.otPrev, r.commission, r.allowance, r.fuel, r.target_bonus, r.position, r.extra_income, r.lost_refund, r.deposit_refund, r.totalInc, r.net, r.note||''];
+    r.otPrev, r.otFinal||0, r.commission, r.allowance, r.fuel, r.target_bonus, r.position, r.extra_income, r.lost_refund, r.deposit_refund, r.totalInc, r.net, r.note||''];
   const aoa=[H, ...rows.map(line)];
   const tot = H.map((_,ci)=> (ci<5||ci===H.length-1) ? '' : r2(aoa.slice(1).reduce((s,x)=>s+(Number(x[ci])||0),0)));
   tot[0]='รวม '+thMonthLabel(sal.ym);
