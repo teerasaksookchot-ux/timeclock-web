@@ -2483,11 +2483,32 @@ async function loadLeaveRequests(){
            `<td>${LR_TYPE[r.leave_type]||'-'}</td><td style="font-size:12.5px">${esc(r.reason)||'-'}</td><td style="font-size:12px">${fmtTime(r.requested_at)}</td><td style="white-space:nowrap">${btns}</td></tr>`; };
   if(e1) pbox.innerHTML='<div class="empty">โหลดไม่ได้: '+esc(lrErr(e1))+'</div>';
   else if(!pend||!pend.length) pbox.innerHTML='<div class="empty">ไม่มีคำขอลารออนุมัติ</div>';
-  else pbox.innerHTML=head+pend.map(r=>row(r, lrDecideBtns(r.id))).join('')+'</table>';
+  else {
+    // DL-113: คำขอที่เลยวันลาแล้ว แยกพับไว้ + ปุ่ม "ไม่อนุมัติทั้งหมด" (HR กดเอง)
+    const cur=pend.filter(r=>r.leave_date>=today), past=pend.filter(r=>r.leave_date<today);
+    lrPastIds = past.map(r=>r.id);
+    let h = cur.length ? head+cur.map(r=>row(r, lrDecideBtns(r.id))).join('')+'</table>' : '<div class="empty">ไม่มีคำขอที่ต้องตอบตอนนี้</div>';
+    if(past.length) h+=`<details style="margin-top:10px;border-top:1px solid var(--line);padding-top:6px"><summary style="cursor:pointer;font-weight:600;padding:4px 0">เลยวันลาแล้ว <span style="color:var(--muted);font-weight:500">(${past.length} รายการ)</span></summary>`
+      + `<div style="margin:6px 0"><button class="ebtn del" onclick="rejectPastLeaves()">ไม่อนุมัติทั้งหมดที่เลยวัน (${past.length})</button></div>`
+      + head+past.map(r=>row(r, lrDecideBtns(r.id))).join('')+'</table></details>';
+    pbox.innerHTML=h;
+  }
   if(e2) ubox.innerHTML='<div class="empty">โหลดไม่ได้: '+esc(lrErr(e2))+'</div>';
   else if(!up||!up.length) ubox.innerHTML='<div class="empty">ยังไม่มีวันลาที่อนุมัติแล้ว</div>';
   else ubox.innerHTML=head+up.map(r=>row(r, `<button class="ebtn del" onclick="decideLeave('${r.id}',false,true)">ถอนการอนุมัติ</button>`)).join('')+'</table>';
   loadLeaveAlerts();
+}
+let lrPastIds = [];
+async function rejectPastLeaves(){
+  if(!lrPastIds.length) return;
+  if(!confirm('ไม่อนุมัติคำขอลาที่เลยวันลาแล้วทั้งหมด '+lrPastIds.length+' รายการ?\n(วันนั้นถ้าไม่ได้มาทำงาน ยังนับเป็น "ขาด" เหมือนเดิม)')) return;
+  let fail=0;
+  for(const id of lrPastIds){
+    const { error } = await db.rpc('fn_leave_request_decide', { p_id:id, p_approve:false, p_note:'เลยวันลาแล้ว ไม่ได้พิจารณา' });
+    if(error) fail++;
+  }
+  if(fail) alert('บันทึกไม่สำเร็จ '+fail+' รายการ — ลองกดรีเฟรชแล้วทำใหม่');
+  await loadLeaveRequests();
 }
 async function decideLeave(id, approve, revoke){
   let note=null;
@@ -2513,6 +2534,33 @@ async function loadWaivers(){
     .eq('status','pending').order('request_date',{ascending:true});
   if(error){ box.innerHTML='<div class="empty">โหลดไม่ได้: '+error.message+'</div>'; return; }
   if(!data||!data.length){ box.innerHTML='<div class="empty">ไม่มีคำขอค้างอนุมัติ</div>'; return; }
+  // DL-113: คำขอที่เลยวันแล้ว แยกพับไว้ + ปุ่ม "ไม่อนุมัติทั้งหมด" (HR กดเอง ไม่ทำอัตโนมัติ)
+  const today=bkkToday();
+  const cur=data.filter(r=>r.request_date>=today), past=data.filter(r=>r.request_date<today);
+  wvPastIds = past.map(r=>r.id);
+  let h='';
+  if(cur.length) h+=wvTable(cur);
+  else h+='<div class="empty">ไม่มีคำขอที่ต้องตอบตอนนี้</div>';
+  if(past.length){
+    h+=`<details style="margin-top:10px;border-top:1px solid var(--line);padding-top:6px"><summary style="cursor:pointer;font-weight:600;padding:4px 0">เลยวันแล้ว <span style="color:var(--muted);font-weight:500">(${past.length} รายการ)</span></summary>`
+     + `<div style="margin:6px 0"><button class="ebtn del" onclick="rejectPastWaivers()">ไม่อนุมัติทั้งหมดที่เลยวัน (${past.length})</button></div>`
+     + wvTable(past)+'</details>';
+  }
+  box.innerHTML=h;
+}
+let wvPastIds = [];
+async function rejectPastWaivers(){
+  if(!wvPastIds.length) return;
+  if(!confirm('ไม่อนุมัติคำขอ "ไม่ทำ OT" ที่เลยวันแล้วทั้งหมด '+wvPastIds.length+' รายการ?\n(OT วันนั้นจะนับตามเวลาออกงานจริงเหมือนเดิม)')) return;
+  for(let i=0;i<wvPastIds.length;i+=100){
+    const { error } = await db.from('ot_waiver_requests')
+      .update({ status:'rejected', approved_by:currentEmpId, approved_at:new Date().toISOString() })
+      .in('id', wvPastIds.slice(i,i+100)).eq('status','pending');
+    if(error){ alert('บันทึกไม่สำเร็จ: '+error.message); break; }
+  }
+  await loadWaivers();
+}
+function wvTable(data){
   let h='<table><tr><th>รหัส</th><th>ชื่อ</th><th>วันที่ขอ</th><th></th></tr>';
   data.forEach(r=>{
     const e=r.employees||{};
@@ -2520,7 +2568,7 @@ async function loadWaivers(){
        `<td><button class="ebtn" onclick="decideWaiver('${r.id}','approved')"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12.75 11.25 15 15 9.75M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z"/></svg> อนุมัติ</button> `+
        `<button class="ebtn del" onclick="decideWaiver('${r.id}','rejected')"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="m9.75 9.75 4.5 4.5m0-4.5-4.5 4.5M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z"/></svg> ไม่อนุมัติ</button></td></tr>`;
   });
-  box.innerHTML=h+'</table>';
+  return h+'</table>';
 }
 async function decideWaiver(id, decision){
   const msg = decision==='approved'
@@ -2540,21 +2588,64 @@ async function loadPendingCases(){
     .eq('status','open').order('opened_date',{ascending:true});
   if(error){ box.innerHTML='<div class="empty">โหลดไม่ได้: '+error.message+'</div>'; return; }
   if(!data||!data.length){ box.innerHTML='<div class="empty">ไม่มีเคสค้าง <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M15.182 15.182a4.5 4.5 0 0 1-6.364 0M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Zm-13.5-3h.008v.008H7.5V9Zm.375 0a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0Zm7.125 0h.008v.008h-.008V9Zm.375 0a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0Z"/></svg></div>'; return; }
-  let h='<table><tr><th>รหัส</th><th>ชื่อ</th><th>สาเหตุ</th><th>เปิดเมื่อ</th><th>อายุเคส</th><th></th><th></th></tr>';
-  data.forEach(r=>{
-    const e=r.employees||{};
-    const ageDays = caseAgeDays(r.opened_date);
-    const locked = ageDays >= 60 && currentRole!=='owner';
-    const escColor = ageDays>=30 ? 'var(--red)' : (ageDays>=7 ? 'var(--tan2)' : 'var(--muted)');
-    const ageLabel = ageDays<=0 ? 'วันนี้' : (ageDays+' วัน');
-    const btn = locked
-      ? '<span style="color:var(--muted);font-size:12px">รอแอดมินปิด</span>'
-      : `<button class="ebtn" onclick="resolvePending('${r.id}')">ปิดเคส</button>`;
-    const editBtn = `<button class="ebtn" onclick="jumpToAttendance('${r.opened_date}','${r.employee_id}')">แก้ไขเวลางาน</button>`;
-    h+=`<tr><td>${e.employee_code||'-'}</td><td>${empName(e)}</td><td>${SRC_LABEL[r.source]||r.source}</td>`+
-       `<td>${r.opened_date}</td><td style="color:${escColor}">${ageLabel}</td><td>${editBtn}</td><td>${btn}</td></tr>`;
+  // DL-113: แบ่งกลุ่มรายเดือน (เดือนล่าสุดกางไว้ เดือนเก่าพับ) + ติ๊กเลือกปิดหลายเคส / ปิดทั้งเดือน
+  pcData = data;
+  const groups = groupByMonth(data, 'opened_date');
+  let h=`<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:4px"><button class="ebtn" onclick="resolvePendingBulk('sel')">ปิดเคสที่เลือก</button><span id="pc_selcount" style="font-size:12.5px;color:var(--muted)">ยังไม่ได้เลือก</span></div>`;
+  groups.forEach((g,gi)=>{
+    const closable = g.items.filter(pcCanClose).length;
+    h+=`<details ${gi===0?'open':''} style="margin-top:10px;border-top:1px solid var(--line);padding-top:6px"><summary style="cursor:pointer;font-weight:600;padding:4px 0">${thMonthLabel(g.ym)} <span style="color:var(--muted);font-weight:500">(${g.items.length} เคส)</span></summary>`
+     + `<div style="margin:6px 0"><button class="ebtn" onclick="resolvePendingBulk('${g.ym}')" ${closable?'':'disabled'}>ปิดทั้งเดือนนี้ (${closable} เคส)</button></div>`
+     + `<table><tr><th><input type="checkbox" style="width:auto" title="เลือกทั้งเดือน" onclick="pcToggleMonth(this,'${g.ym}')"></th><th>รหัส</th><th>ชื่อ</th><th>สาเหตุ</th><th>เปิดเมื่อ</th><th>อายุเคส</th><th></th><th></th></tr>`;
+    g.items.forEach(r=>{
+      const e=r.employees||{};
+      const ageDays = caseAgeDays(r.opened_date);
+      const locked = !pcCanClose(r);
+      const escColor = ageDays>=30 ? 'var(--red)' : (ageDays>=7 ? 'var(--tan2)' : 'var(--muted)');
+      const ageLabel = ageDays<=0 ? 'วันนี้' : (ageDays+' วัน');
+      const btn = locked
+        ? '<span style="color:var(--muted);font-size:12px">รอแอดมินปิด</span>'
+        : `<button class="ebtn" onclick="resolvePending('${r.id}')">ปิดเคส</button>`;
+      const editBtn = `<button class="ebtn" onclick="jumpToAttendance('${r.opened_date}','${r.employee_id}')">แก้ไขเวลางาน</button>`;
+      h+=`<tr><td><input type="checkbox" class="pc-chk" style="width:auto" data-id="${r.id}" data-ym="${g.ym}" ${locked?'disabled':''} onchange="pcSelCount()"></td>`+
+         `<td>${esc(e.employee_code)||'-'}</td><td>${empName(e)}</td><td>${SRC_LABEL[r.source]||esc(r.source)}</td>`+
+         `<td>${r.opened_date}</td><td style="color:${escColor}">${ageLabel}</td><td>${editBtn}</td><td>${btn}</td></tr>`;
+    });
+    h+='</table></details>';
   });
-  box.innerHTML=h+'</table>';
+  box.innerHTML=h;
+}
+let pcData = [];
+// จัดกลุ่มรายการตามเดือนของวันที่ (YYYY-MM-DD) — เดือนใหม่สุดก่อน
+function groupByMonth(list, key){
+  const g={};
+  list.forEach(r=>{ const ym=String(r[key]).slice(0,7); (g[ym]=g[ym]||[]).push(r); });
+  return Object.keys(g).sort().reverse().map(ym=>({ ym, items:g[ym] }));
+}
+const pcCanClose = r => !(caseAgeDays(r.opened_date) >= 60 && currentRole!=='owner');   // เกิน 60 วัน = แอดมินเท่านั้น (DL-73)
+function pcToggleMonth(el, ym){
+  document.querySelectorAll(`.pc-chk[data-ym="${ym}"]:not(:disabled)`).forEach(c=>c.checked=el.checked);
+  pcSelCount();
+}
+function pcSelCount(){
+  const n=document.querySelectorAll('.pc-chk:checked').length;
+  const s=document.getElementById('pc_selcount'); if(s) s.textContent = n ? ('เลือกอยู่ '+n+' เคส') : 'ยังไม่ได้เลือก';
+}
+async function resolvePendingBulk(which){
+  let list = which==='sel'
+    ? [...document.querySelectorAll('.pc-chk:checked')].map(c=>pcData.find(r=>r.id===c.dataset.id)).filter(Boolean)
+    : pcData.filter(r=>r.opened_date.slice(0,7)===which);
+  const ids = list.filter(pcCanClose).map(r=>r.id);
+  if(!ids.length){ alert(which==='sel' ? 'ยังไม่ได้เลือกเคส' : 'เดือนนี้ไม่มีเคสที่ปิดได้'); return; }
+  const label = which==='sel' ? 'เคสที่เลือก' : 'เคสทั้งหมดของเดือน '+thMonthLabel(which);
+  if(!confirm('ปิด'+label+' รวม '+ids.length+' เคส?\n\nการปิดเคสไม่แก้เวลาเข้างานให้อัตโนมัติ — ถ้ายังไม่ได้ตรวจ/แก้เวลางาน ให้กดยกเลิกก่อน')) return;
+  for(let i=0;i<ids.length;i+=100){
+    const { error } = await db.from('pending_cases')
+      .update({ status:'resolved', acknowledged_by:currentEmpId, acknowledged_at:new Date().toISOString() })
+      .in('id', ids.slice(i,i+100)).eq('status','open');
+    if(error){ alert('ปิดเคสไม่สำเร็จ: '+error.message); break; }
+  }
+  await loadPendingCases();
 }
 // เปิดแท็บ "เข้างานวันนี้" ตรงวัน+พนักงานของเคสนั้นเลย — ถ้ามีบันทึกอยู่แล้วเปิดแก้ไข ถ้ายังไม่มีเลื่อนไปการ์ด "เพิ่มบันทึกย้อนหลัง" พร้อมเลือกพนักงานให้
 async function jumpToAttendance(day, employeeId){
